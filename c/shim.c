@@ -32,7 +32,7 @@ static size_t copy_out(const void *from, size_t len, uint8_t *out, size_t cap) {
 struct blood_sqlite *blood_sqlite_open(const uint8_t *path, int32_t flags) {
     struct blood_sqlite *h = calloc(1, sizeof *h);
     if (h == NULL) return NULL;
-    sqlite3_open_v2((const char *)path, &h->db, flags, NULL);
+    sqlite3_open_v2((const char *)path, &h->db, flags | SQLITE_OPEN_FULLMUTEX, NULL);
     if (h->db == NULL) { free(h); return NULL; }
     sqlite3_busy_timeout(h->db, 1000);
     sqlite3_progress_handler(h->db, 1000, past_deadline, h);

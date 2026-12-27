@@ -12,21 +12,21 @@ calls C.
 
 ```blood
 deps: [
-    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.1.0" }, allow_ffi: true }
+    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.1.1" }, allow_ffi: true }
 ]
 ```
 
 ## Use
 
 ```blood
-fn print_users(path: str) needs { sqlite.Sys, std.io.Console } fails { sqlite.Error } {
+fn print_users(path: str) needs { sqlite.Sys, std.sys.Stdio } fails { sqlite.Error } {
     let db = sqlite.Db.open(path, .ReadOnly)?
     defer db.close()
     let users = db.prepare("select id, name from users where id > ?")?
     defer users.finalize()
     users.bind(1, .Int(10))?
     while users.step()? {
-        println("${users.preview(0, 100)}: ${users.preview(1, 100)}")
+        std.sys.Stdio.eprintln("${users.preview(0, 100)}: ${users.preview(1, 100)}")
     }
 }
 ```
@@ -34,6 +34,7 @@ fn print_users(path: str) needs { sqlite.Sys, std.io.Console } fails { sqlite.Er
 - `Db.open` takes `.ReadOnly`, `.ReadWrite` or `.Create`, and fails if the file is not a database.
 - `Stmt.value` reads a whole value. `Stmt.preview` reads only its first bytes, as text.
 - `Db.set_time_limit` stops statements that run too long.
+- Databases can be used in `fork`ed tasks.
 - `sqlite.quote_name` makes a table or column name safe to put in SQL.
 
 ## Test

@@ -1,7 +1,8 @@
 namespace sqlite
 
 /// The C functions in `c/shim.c`. Provide it once in `main` or a test.
-pub extern service Sys {
+/// Shareable because SQLite locks each connection itself (`SQLITE_OPEN_FULLMUTEX`).
+pub shareable extern service Sys {
     priv fn open(@ptr path: [u8], flags: i32) -> Option<std.ffi.MutPtr<u8>> = "blood_sqlite_open"
     priv fn close(db: std.ffi.MutPtr<u8>) = "blood_sqlite_close"
     priv fn errcode(db: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_errcode"

@@ -249,3 +249,21 @@ test "a statement within its time limit, or without one, finishes" {
         assert first_column(db, COUNT_100K)? == [.Int(100000)]
     }
 }
+
+/// Counts to `n` with SQL.
+priv fn count_to(n: i64) -> sqlite.Value needs { sqlite.Sys } fails { sqlite.Error } {
+    let db = sqlite.Db.open(":memory:", .ReadWrite)?
+    defer db.close()
+    let stmt = db.prepare("with recursive c(n) as (select 1 union all select n + 1 from c where n < ?) select count(*) from c")?
+    defer stmt.finalize()
+    stmt.bind(1, .Int(n))?
+    let _ = stmt.step()?
+    stmt.value(0)
+}
+
+test "databases work in several threads at once" {
+    provide { sqlite.Sys, std.tasks.PoolTasks } {
+        let counts = std.tasks.par_map([10000i64, 20000, 30000, 40000]) { n => try { count_to(n)? } catch { sqlite.Error { .. } => .Null } }
+        assert counts == [.Int(10000), .Int(20000), .Int(30000), .Int(40000)]
+    }
+}

@@ -1,11 +1,11 @@
 /// SQLite for Blood, using the C library that ships with macOS (`libsqlite3`).
 Package {
     name: "sqlite"
-    version: "0.1.0"
+    version: "0.1.1"
     toolchain: "0.0.25"
     src: "src"
     caps: []
-    test_caps: [.Fs, .Env, .Random, .Clock]
+    test_caps: [.Fs, .Env, .Random, .Clock, .Scheduler]
     ffi: Ffi {
         symbols: ["blood_sqlite_*"]
         common: Link {
