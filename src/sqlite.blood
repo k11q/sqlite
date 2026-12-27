@@ -1,0 +1,156 @@
+/// Opens SQLite databases, runs statements and reads their rows.
+namespace sqlite
+
+const OK: i32 = 0
+const MISUSE: i32 = 21
+const INTERRUPTED: i32 = 9
+const ROW: i32 = 100
+const DONE: i32 = 101
+
+/// `code` is SQLite's primary result code.
+@derive(Eq, Show) pub struct Error { pub code: i32, pub message: str }
+
+/// Whether the statement was stopped by `Db.set_time_limit`.
+pub fn Error.timed_out(e: Error) -> bool { e.code == INTERRUPTED }
+
+@derive(Copy, Eq, Show) pub enum Kind { Null, Int, Real, Text, Blob }
+
+@derive(Eq, Show)
+pub enum Value {
+    Null
+    Int(i64)
+    Real(f64)
+    /// Bytes that are not valid UTF-8 are read as U+FFFD.
+    Text(str)
+    Blob(Vec<u8>)
+}
+
+/// `Create` also allows changes, and makes the file if it is missing.
+@derive(Copy, Eq, Show) pub enum Mode { ReadOnly, ReadWrite, Create }
+
+pub linear struct Db { priv raw: std.ffi.MutPtr<u8> }
+
+/// Opens a file, or `:memory:`, and checks that it really is a database.
+pub fn Db.open(path: str, mode: Mode) -> Db needs { Sys } fails { Error } {
+    let bytes = std.bytes.of_str(path)
+    if bytes.contains(0u8) { fail Error { code: MISUSE, message: "the path contains a zero byte" } }
+    bytes.push(0u8)
+    let flags: i32 = match mode { .ReadOnly => 1, .ReadWrite => 2, .Create => 6 }
+    let .Some(raw) = Sys.open(bytes, flags) else { fail Error { code: 7, message: "out of memory" } }
+    let db = Db { raw }
+    errdefer db.close()
+    db.run("pragma schema_version")?
+    db
+}
+
+pub fn Db.close(move db: Db) needs { Sys } {
+    let Db { raw } = move db
+    Sys.close(raw)
+}
+
+/// Stops any statement that runs for longer than `ms`. Zero removes the limit.
+pub fn Db.set_time_limit(db: Db, ms: u64) needs { Sys } { Sys.limit(db.raw, ms) }
+
+/// Prepares the first statement in `sql`; anything after it is ignored.
+pub fn Db.prepare(db: Db, sql: str) -> Stmt needs { Sys } fails { Error } {
+    let .Some(raw) = Sys.prepare(db.raw, sql) else {
+        if Sys.errcode(db.raw) != OK { fail db.error() }
+        fail Error { code: MISUSE, message: "there is no SQL statement to run" }
+    }
+    Stmt { db, raw }
+}
+
+/// Runs one statement to the end, ignoring any rows.
+pub fn Db.run(db: Db, sql: str) needs { Sys } fails { Error } {
+    let stmt = db.prepare(sql)?
+    defer stmt.finalize()
+    while stmt.step()? {}
+}
+
+priv fn Db.error(db: Db) -> Error needs { Sys } {
+    Error { code: Sys.errcode(db.raw), message: read_text({ (mut out: [u8]) -> u64 => Sys.errmsg(db.raw, mut out).to_u64() }) }
+}
+
+/// A prepared statement. It borrows its database, which cannot be closed first.
+pub linear struct Stmt { priv db: view Db, priv raw: std.ffi.MutPtr<u8> }
+
+pub fn Stmt.finalize(move s: Stmt) needs { Sys } {
+    let Stmt { raw, .. } = move s
+    Sys.finalize(raw)
+}
+
+/// Sets parameter `ix`, counting from 1.
+pub fn Stmt.bind(s: Stmt, ix: i32, value: Value) needs { Sys } fails { Error } {
+    let code = match value {
+        .Null => Sys.bind_null(s.raw, ix)
+        .Int(v) => Sys.bind_int(s.raw, ix, v)
+        .Real(v) => Sys.bind_real(s.raw, ix, v)
+        .Text(v) => Sys.bind_text(s.raw, ix, v)
+        .Blob(v) => Sys.bind_blob(s.raw, ix, v)
+    }
+    if code != OK { fail s.db.error() }
+}
+
+/// Moves to the next row. `false` means there are no more.
+pub fn Stmt.step(s: Stmt) -> bool needs { Sys } fails { Error } {
+    match Sys.step(s.db.raw, s.raw) { ROW => true, DONE => false, _ => fail s.db.error() }
+}
+
+pub fn Stmt.column_names(s: Stmt) -> Vec<str> needs { Sys } {
+    [read_text({ (mut out: [u8]) -> u64 => Sys.column_name(s.raw, col, mut out).to_u64() }) for col in 0..Sys.column_count(s.raw)]
+}
+
+pub fn Stmt.kind(s: Stmt, col: i32) -> Kind needs { Sys } {
+    match Sys.column_type(s.raw, col) { 1 => .Int, 2 => .Real, 3 => .Text, 4 => .Blob, _ => .Null }
+}
+
+/// The bytes in a text or blob value.
+pub fn Stmt.size(s: Stmt, col: i32) -> u64 needs { Sys } {
+    let none: [u8; 0] = []
+    Sys.column_blob(s.raw, col, mut none).to_u64()
+}
+
+pub fn Stmt.value(s: Stmt, col: i32) -> Value needs { Sys } {
+    match s.kind(col) {
+        .Null => .Null
+        .Int => .Int(Sys.column_int(s.raw, col))
+        .Real => .Real(Sys.column_real(s.raw, col))
+        .Text => .Text(read_text({ (mut out: [u8]) -> u64 => Sys.column_text(s.raw, col, mut out).to_u64() }))
+        .Blob => .Blob(read_bytes({ (mut out: [u8]) -> u64 => Sys.column_blob(s.raw, col, mut out).to_u64() }))
+    }
+}
+
+/// The value as text, cut to at most `max` bytes without splitting a character.
+pub fn Stmt.preview(s: Stmt, col: i32, max: u64) -> str needs { Sys } {
+    let buf = Vec.filled(max, 0u8)
+    let size = Sys.column_text(s.raw, col, mut buf).to_u64()
+    let end = std.num.min(size, max)
+    // Text goes on past the cut, so a last character missing its final bytes was split by it.
+    if size > max { end = whole_chars(buf[0..end]) }
+    std.text.from_utf8_lossy(buf[0..end])
+}
+
+/// The length of `text` without a character that is cut short at its end.
+priv fn whole_chars(text: [u8]) -> u64 {
+    let start = text.len()
+    // Continuation bytes are 10xxxxxx, and a character has at most three.
+    while start > 0 && text.len() - start < 3 && text[start - 1] & 0xC0 == 0x80 { start -= 1 }
+    if start == 0 { return text.len() }
+    let lead = text[start - 1]
+    let need: u64 = if lead >= 0xF0 { 4 } else if lead >= 0xE0 { 3 } else if lead >= 0xC0 { 2 } else { 1 }
+    if text.len() - start + 1 < need { start - 1 } else { text.len() }
+}
+
+/// `name` as an SQL identifier.
+pub fn quote_name(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
+
+@inline
+priv fn read_text(copy: |mut [u8]| -> u64) -> str { std.text.from_utf8_lossy(read_bytes({ (mut out: [u8]) -> u64 => copy(mut out) })) }
+
+/// Asks for the length, then copies that many bytes.
+priv fn read_bytes(copy: |mut [u8]| -> u64) -> Vec<u8> {
+    let none: [u8; 0] = []
+    let out = Vec.filled(copy(mut none), 0u8)
+    let _ = copy(mut out)
+    out
+}

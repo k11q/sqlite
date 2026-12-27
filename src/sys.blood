@@ -1,0 +1,25 @@
+namespace sqlite
+
+/// The C functions in `c/shim.c`. Provide it once in `main` or a test.
+pub extern service Sys {
+    priv fn open(@ptr path: [u8], flags: i32) -> Option<std.ffi.MutPtr<u8>> = "blood_sqlite_open"
+    priv fn close(db: std.ffi.MutPtr<u8>) = "blood_sqlite_close"
+    priv fn errcode(db: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_errcode"
+    priv fn errmsg(db: std.ffi.MutPtr<u8>, mut out: [u8]) -> std.ffi.CSize = "blood_sqlite_errmsg"
+    priv fn limit(db: std.ffi.MutPtr<u8>, ms: u64) = "blood_sqlite_limit"
+    priv fn prepare(db: std.ffi.MutPtr<u8>, sql: [u8]) -> Option<std.ffi.MutPtr<u8>> = "blood_sqlite_prepare"
+    priv fn step(db: std.ffi.MutPtr<u8>, stmt: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_step"
+    priv fn finalize(stmt: std.ffi.MutPtr<u8>) = "blood_sqlite_finalize"
+    priv fn bind_null(stmt: std.ffi.MutPtr<u8>, ix: i32) -> i32 = "blood_sqlite_bind_null"
+    priv fn bind_int(stmt: std.ffi.MutPtr<u8>, ix: i32, v: i64) -> i32 = "blood_sqlite_bind_int"
+    priv fn bind_real(stmt: std.ffi.MutPtr<u8>, ix: i32, v: f64) -> i32 = "blood_sqlite_bind_real"
+    priv fn bind_text(stmt: std.ffi.MutPtr<u8>, ix: i32, v: [u8]) -> i32 = "blood_sqlite_bind_text"
+    priv fn bind_blob(stmt: std.ffi.MutPtr<u8>, ix: i32, v: [u8]) -> i32 = "blood_sqlite_bind_blob"
+    priv fn column_count(stmt: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_column_count"
+    priv fn column_type(stmt: std.ffi.MutPtr<u8>, ix: i32) -> i32 = "blood_sqlite_column_type"
+    priv fn column_int(stmt: std.ffi.MutPtr<u8>, ix: i32) -> i64 = "blood_sqlite_column_int"
+    priv fn column_real(stmt: std.ffi.MutPtr<u8>, ix: i32) -> f64 = "blood_sqlite_column_real"
+    priv fn column_name(stmt: std.ffi.MutPtr<u8>, ix: i32, mut out: [u8]) -> std.ffi.CSize = "blood_sqlite_column_name"
+    priv fn column_text(stmt: std.ffi.MutPtr<u8>, ix: i32, mut out: [u8]) -> std.ffi.CSize = "blood_sqlite_column_text"
+    priv fn column_blob(stmt: std.ffi.MutPtr<u8>, ix: i32, mut out: [u8]) -> std.ffi.CSize = "blood_sqlite_column_blob"
+}

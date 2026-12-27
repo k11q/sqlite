@@ -1,0 +1,251 @@
+namespace sqlite.sqlite_tests
+
+/// The first column of every row.
+priv fn first_column(db: sqlite.Db, sql: str) -> Vec<sqlite.Value> needs { sqlite.Sys } fails { sqlite.Error } {
+    let stmt = db.prepare(sql)?
+    defer stmt.finalize()
+    let out: Vec<sqlite.Value> = []
+    while stmt.step()? { out.push(stmt.value(0)) }
+    out
+}
+
+priv fn memory() -> sqlite.Db needs { sqlite.Sys } fails { sqlite.Error } { sqlite.Db.open(":memory:", .Create)? }
+
+/// The error a statement gives, from preparing or running it.
+priv fn error_of(db: sqlite.Db, sql: str) -> Option<sqlite.Error> needs { sqlite.Sys } {
+    match try first_column(db, sql) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+test "every storage class is read as its own kind of value" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, "select null")? == [.Null]
+        assert first_column(db, "select -9223372036854775808")? == [.Int(std.i64.MIN)]
+        assert first_column(db, "select 9223372036854775807")? == [.Int(std.i64.MAX)]
+        assert first_column(db, "select 1.5")? == [.Real(1.5)]
+        assert first_column(db, "select 'héllo 日本'")? == [.Text("héllo 日本")]
+        assert first_column(db, "select x'00ff10'")? == [.Blob([0u8, 255u8, 16u8])]
+    }
+}
+
+test "empty text and blobs are not null" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, "select ''")? == [.Text("")]
+        assert first_column(db, "select x''")? == [.Blob([])]
+    }
+}
+
+test "text keeps bytes after an embedded zero" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, "select cast(x'610062' as text)")? == [.Text("a\u{0}b")]
+    }
+}
+
+test "text that is not valid UTF-8 is still readable" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, "select cast(x'61ff62' as text)")? == [.Text("a\u{FFFD}b")]
+    }
+}
+
+test "text is converted from UTF-16 databases" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        db.run("pragma encoding = 'UTF-16le'")?
+        db.run("create table t(a)")?
+        db.run("insert into t values ('日本')")?
+        assert first_column(db, "select a from t")? == [.Text("日本")]
+    }
+}
+
+test "bound values come back unchanged" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let values: Vec<sqlite.Value> = [
+            .Null, .Int(-7), .Real(0.1), .Text(""), .Text("it's; -- \u{0} 日本"), .Blob([]), .Blob([0u8, 39u8]),
+        ]
+        for value in values {
+            let stmt = db.prepare("select ?1")?
+            defer stmt.finalize()
+            stmt.bind(1, value)?
+            assert stmt.step()?
+            assert stmt.value(0) == value
+        }
+    }
+}
+
+test "binding a parameter that does not exist fails" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let stmt = db.prepare("select ?1")?
+        defer stmt.finalize()
+        assert (try stmt.bind(2, .Int(1))) is .Err(_)
+        assert (try stmt.bind(0, .Int(1))) is .Err(_)
+    }
+}
+
+test "rows arrive in order and then stop" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, "values (3), (1), (2)")? == [.Int(3), .Int(1), .Int(2)]
+        assert first_column(db, "select 1 where 0")?.is_empty()
+    }
+}
+
+test "columns have names even with no rows" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let stmt = db.prepare("select 1 as id, 2 as \"naïve name\" where 0")?
+        defer stmt.finalize()
+        assert stmt.column_names() == ["id", "naïve name"]
+    }
+}
+
+test "a preview is cut to whole characters" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let stmt = db.prepare("select 'aéé', 'short', null, 42, x'0102'")?
+        defer stmt.finalize()
+        assert stmt.step()?
+        assert stmt.preview(0, 4) == "aé"
+        assert stmt.preview(0, 5) == "aéé"
+        assert stmt.preview(1, 100) == "short"
+        assert stmt.preview(2, 100) == ""
+        assert stmt.preview(3, 100) == "42"
+        assert stmt.kind(2) == .Null
+        assert stmt.kind(4) == .Blob
+        assert stmt.size(4) == 2
+    }
+}
+
+test "a preview never shows part of a three or four byte character" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let stmt = db.prepare("select 'a日b', 'a𝄞b', cast(x'61c3' as text)")?
+        defer stmt.finalize()
+        assert stmt.step()?
+        assert [stmt.preview(0, max) for max in [2u64, 3, 4, 5]] == ["a", "a", "a日", "a日b"]
+        assert [stmt.preview(1, max) for max in [2u64, 3, 4, 5]] == ["a", "a", "a", "a𝄞"]
+        // The stored text itself ends mid-character, so nothing was cut.
+        assert stmt.preview(2, 100) == "a\u{FFFD}"
+    }
+}
+
+test "SQL mistakes are reported with SQLite's message" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert error_of(db, "select * from missing") == .Some(sqlite.Error { code: 1, message: "no such table: missing" })
+        assert error_of(db, "selec 1") is .Some(_)
+        assert error_of(db, "") == .Some(sqlite.Error { code: 21, message: "there is no SQL statement to run" })
+        assert error_of(db, "-- only a comment") is .Some(_)
+    }
+}
+
+test "failures while running are reported" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        db.run("create table t(a unique)")?
+        db.run("insert into t values (1)")?
+        let .Some(e) = error_of(db, "insert into t values (1)") else { assert false; return }
+        assert e.message == "UNIQUE constraint failed: t.a"
+    }
+}
+
+test "names with quotes are quoted safely" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        let name = "odd \"name\"; drop table x --"
+        db.run("create table ${sqlite.quote_name(name)}(a)")?
+        assert first_column(db, "select name from sqlite_schema")? == [.Text(name.clone())]
+    }
+}
+
+test "a missing file is an error and is not created" {
+    provide { std.sys.Host, sqlite.Sys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("missing.db")?
+        assert (try open_and_close(path, .ReadOnly)) == .Err(sqlite.Error { code: 14, message: "unable to open database file" })
+        assert (try open_and_close(path, .ReadWrite)) is .Err(_)
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+priv fn open_and_close(path: str, mode: sqlite.Mode) needs { sqlite.Sys } fails { sqlite.Error } {
+    let db = sqlite.Db.open(path, mode)?
+    db.close()
+}
+
+test "a file that is not a database is refused when opened" {
+    provide { std.sys.Host, sqlite.Sys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("notes.txt")?
+        std.sys.Fs.write_atomic(path, "this is certainly not a database, just a long line of ordinary text")?
+        assert (try open_and_close(path, .ReadOnly)) == .Err(sqlite.Error { code: 26, message: "file is not a database" })
+    }
+}
+
+test "a path with a zero byte is refused" {
+    provide { sqlite.Sys } {
+        assert (try open_and_close("a\u{0}b", .Create)) is .Err(_)
+    }
+}
+
+test "read-only databases refuse changes" {
+    provide { std.sys.Host, sqlite.Sys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("data.db")?
+        let made = sqlite.Db.open(path, .Create)?
+        let created = try made.run("create table t(a)")
+        made.close()
+        assert created is .Ok(_)
+        let db = sqlite.Db.open(path, .ReadOnly)?
+        defer db.close()
+        let .Some(e) = error_of(db, "insert into t values (1)") else { assert false; return }
+        assert e.message == "attempt to write a readonly database"
+        assert first_column(db, "select count(*) from t")? == [.Int(0)]
+    }
+}
+
+test "a statement past its time limit stops, and the next one works" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        db.set_time_limit(20)
+        let .Some(e) = error_of(db, "with recursive n(i) as (select 1 union all select i + 1 from n) select count(*) from n") else { assert false; return }
+        assert e.timed_out()
+        assert first_column(db, "select 1")? == [.Int(1)]
+    }
+}
+
+const COUNT_100K: str = "with recursive n(i) as (select 1 union all select i + 1 from n limit 100000) select count(*) from n"
+
+test "a statement within its time limit, or without one, finishes" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        assert first_column(db, COUNT_100K)? == [.Int(100000)]
+        db.set_time_limit(60000)
+        assert first_column(db, COUNT_100K)? == [.Int(100000)]
+        db.set_time_limit(0)
+        assert first_column(db, COUNT_100K)? == [.Int(100000)]
+    }
+}
