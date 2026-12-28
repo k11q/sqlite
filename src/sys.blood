@@ -11,6 +11,7 @@ pub shareable extern service Sys {
     priv fn changes(db: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_changes"
     priv fn stopper_new() -> u64 = "blood_sqlite_stopper_new"
     priv fn stopper_set(stopper: u64, on: i32) = "blood_sqlite_stopper_set"
+    priv fn stopper_get(stopper: u64) -> i32 = "blood_sqlite_stopper_get"
     priv fn use_stopper(db: std.ffi.MutPtr<u8>, stopper: u64) = "blood_sqlite_use_stopper"
     priv fn prepare(db: std.ffi.MutPtr<u8>, sql: [u8]) -> Option<std.ffi.MutPtr<u8>> = "blood_sqlite_prepare"
     priv fn step(db: std.ffi.MutPtr<u8>, stmt: std.ffi.MutPtr<u8>) -> i32 = "blood_sqlite_step"

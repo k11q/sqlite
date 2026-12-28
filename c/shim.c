@@ -40,6 +40,10 @@ void blood_sqlite_stopper_set(uint64_t stopper, int32_t on) {
     atomic_store((atomic_int *)(uintptr_t)stopper, on);
 }
 
+int32_t blood_sqlite_stopper_get(uint64_t stopper) {
+    return atomic_load((atomic_int *)(uintptr_t)stopper);
+}
+
 // `path` must end with a zero byte. Returns NULL only when out of memory; check errcode.
 struct blood_sqlite *blood_sqlite_open(const uint8_t *path, int32_t flags) {
     struct blood_sqlite *h = calloc(1, sizeof *h);

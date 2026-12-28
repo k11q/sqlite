@@ -270,7 +270,9 @@ test "a stopped statement fails, and later ones work after a reset" {
         let db = memory()?
         defer db.close()
         db.set_stopper(stopper)
+        assert !stopper.is_stopped()
         stopper.stop()
+        assert stopper.is_stopped()
         let stopped = try { db.run(COUNT_100K)?; "finished" } catch { sqlite.Error { code, .. } => "failed with ${code}" }
         assert stopped == "failed with 9"
         stopper.reset()
@@ -286,7 +288,9 @@ test "a stopper works from another thread" {
         db.set_stopper(stopper)
         let stopped = scope {
             let running = fork { stopped_forever(stopper) }
-            stopper.stop()
+            assert !stopper.is_stopped()
+        stopper.stop()
+        assert stopper.is_stopped()
             running.join_ok()
         }
         stopper.reset()

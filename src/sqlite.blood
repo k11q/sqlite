@@ -92,6 +92,9 @@ pub fn Stopper.stop(s: Stopper) needs { Sys } { Sys.stopper_set(s.raw, 1) }
 
 pub fn Stopper.reset(s: Stopper) needs { Sys } { Sys.stopper_set(s.raw, 0) }
 
+/// Whether it was told to stop, for work that SQLite itself does not see.
+pub fn Stopper.is_stopped(s: Stopper) -> bool needs { Sys } { Sys.stopper_get(s.raw) != 0 }
+
 /// A prepared statement. It borrows its database, which cannot be closed first.
 pub linear struct Stmt { priv db: view Db, priv raw: std.ffi.MutPtr<u8> }
 
