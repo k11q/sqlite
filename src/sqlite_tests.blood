@@ -231,7 +231,7 @@ test "a statement past its time limit stops, and the next one works" {
         defer db.close()
         db.set_time_limit(20)
         let .Some(e) = error_of(db, "with recursive n(i) as (select 1 union all select i + 1 from n) select count(*) from n") else { assert false; return }
-        assert e.timed_out()
+        assert e.stopped()
         assert first_column(db, "select 1")? == [.Int(1)]
     }
 }
@@ -248,6 +248,62 @@ test "a statement within its time limit, or without one, finishes" {
         db.set_time_limit(0)
         assert first_column(db, COUNT_100K)? == [.Int(100000)]
     }
+}
+
+test "changes counts the rows of the last statement, without triggers" {
+    provide { sqlite.Sys } {
+        let db = memory()?
+        defer db.close()
+        db.run("create table t(x)")?
+        db.run("create table log(x)")?
+        db.run("create trigger seen after insert on t begin insert into log values (new.x); insert into log values (new.x); end")?
+        db.run("insert into t values (1), (2), (3)")?
+        assert db.changes() == 3
+        db.run("update t set x = 0 where x = 9")?
+        assert db.changes() == 0
+    }
+}
+
+test "a stopped statement fails, and later ones work after a reset" {
+    provide { sqlite.Sys } {
+        let stopper = sqlite.Stopper.new()?
+        let db = memory()?
+        defer db.close()
+        db.set_stopper(stopper)
+        stopper.stop()
+        let stopped = try { db.run(COUNT_100K)?; "finished" } catch { sqlite.Error { code, .. } => "failed with ${code}" }
+        assert stopped == "failed with 9"
+        stopper.reset()
+        assert first_column(db, COUNT_100K)? == [.Int(100000)]
+    }
+}
+
+test "a stopper works from another thread" {
+    provide { sqlite.Sys, std.tasks.PoolTasks } {
+        let stopper = sqlite.Stopper.new()?
+        let db = memory()?
+        defer db.close()
+        db.set_stopper(stopper)
+        let stopped = scope {
+            let running = fork { stopped_forever(stopper) }
+            stopper.stop()
+            running.join_ok()
+        }
+        stopper.reset()
+        assert stopped
+        assert first_column(db, COUNT_100K)? == [.Int(100000)]
+    }
+}
+
+/// Runs an endless query until `stopper` ends it.
+priv fn stopped_forever(stopper: sqlite.Stopper) -> bool needs { sqlite.Sys } {
+    try {
+        let db = sqlite.Db.open(":memory:", .ReadWrite)?
+        defer db.close()
+        db.set_stopper(stopper)
+        db.run("with recursive c(n) as (select 1 union all select n + 1 from c) select count(*) from c")?
+        false
+    } catch { e => e.stopped() }
 }
 
 /// Counts to `n` with SQL.

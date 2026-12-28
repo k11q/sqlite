@@ -10,8 +10,8 @@ const DONE: i32 = 101
 /// `code` is SQLite's primary result code.
 @derive(Eq, Show) pub struct Error { pub code: i32, pub message: str }
 
-/// Whether the statement was stopped by `Db.set_time_limit`.
-pub fn Error.timed_out(e: Error) -> bool { e.code == INTERRUPTED }
+/// Whether the statement was stopped by a `Stopper` or by `Db.set_time_limit`.
+pub fn Error.stopped(e: Error) -> bool { e.code == INTERRUPTED }
 
 @derive(Copy, Eq, Show) pub enum Kind { Null, Int, Real, Text, Blob }
 
@@ -51,6 +51,12 @@ pub fn Db.close(move db: Db) needs { Sys } {
 /// Stops any statement that runs for longer than `ms`. Zero removes the limit.
 pub fn Db.set_time_limit(db: Db, ms: u64) needs { Sys } { Sys.limit(db.raw, ms) }
 
+/// Lets `stopper` stop the statements of this database. It replaces any earlier stopper.
+pub fn Db.set_stopper(db: Db, stopper: Stopper) needs { Sys } { Sys.use_stopper(db.raw, stopper.raw) }
+
+/// Rows changed by the last insert, update or delete, not counting triggers.
+pub fn Db.changes(db: Db) -> i64 needs { Sys } { Sys.changes(db.raw).to_i64() }
+
 /// Prepares the first statement in `sql`; anything after it is ignored.
 pub fn Db.prepare(db: Db, sql: str) -> Stmt needs { Sys } fails { Error } {
     let .Some(raw) = Sys.prepare(db.raw, sql) else {
@@ -70,6 +76,21 @@ pub fn Db.run(db: Db, sql: str) needs { Sys } fails { Error } {
 priv fn Db.error(db: Db) -> Error needs { Sys } {
     Error { code: Sys.errcode(db.raw), message: read_text({ (mut out: [u8]) -> u64 => Sys.errmsg(db.raw, mut out).to_u64() }) }
 }
+
+/// Stops statements from another thread. Copies stop the same statements. Make one and keep it: its
+/// few bytes are never freed.
+@derive(Copy) pub struct Stopper { priv raw: u64 }
+
+pub fn Stopper.new() -> Stopper needs { Sys } fails { Error } {
+    let raw = Sys.stopper_new()
+    if raw == 0 { fail Error { code: 7, message: "out of memory" } }
+    Stopper { raw }
+}
+
+/// Makes running statements fail soon, and new ones too until `reset`.
+pub fn Stopper.stop(s: Stopper) needs { Sys } { Sys.stopper_set(s.raw, 1) }
+
+pub fn Stopper.reset(s: Stopper) needs { Sys } { Sys.stopper_set(s.raw, 0) }
 
 /// A prepared statement. It borrows its database, which cannot be closed first.
 pub linear struct Stmt { priv db: view Db, priv raw: std.ffi.MutPtr<u8> }

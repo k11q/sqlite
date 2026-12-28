@@ -12,7 +12,7 @@ calls C.
 
 ```blood
 deps: [
-    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.1.1" }, allow_ffi: true }
+    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.2.0" }, allow_ffi: true }
 ]
 ```
 
@@ -33,7 +33,8 @@ fn print_users(path: str) needs { sqlite.Sys, std.sys.Stdio } fails { sqlite.Err
 
 - `Db.open` takes `.ReadOnly`, `.ReadWrite` or `.Create`, and fails if the file is not a database.
 - `Stmt.value` reads a whole value. `Stmt.preview` reads only its first bytes, as text.
-- `Db.set_time_limit` stops statements that run too long.
+- `Db.set_time_limit` stops statements that run too long. A `Stopper` stops them from another
+  thread.
 - Databases can be used in `fork`ed tasks.
 - `sqlite.quote_name` makes a table or column name safe to put in SQL.
 

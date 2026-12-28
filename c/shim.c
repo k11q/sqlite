@@ -1,6 +1,7 @@
 // The parts of SQLite's C API that Blood cannot call directly: output pointers, borrowed text,
 // and a progress callback. Every buffer arrives as a pointer and a length.
 #include <sqlite3.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,7 @@ struct blood_sqlite {
     sqlite3 *db;
     uint64_t limit_ns;     // 0 means no limit
     uint64_t deadline_ns;
+    atomic_int *stopper;      // may be NULL
 };
 
 static uint64_t now_ns(void) {
@@ -18,14 +20,24 @@ static uint64_t now_ns(void) {
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
 
-static int past_deadline(void *ctx) {
+static int should_stop(void *ctx) {
     const struct blood_sqlite *h = ctx;
+    if (h->stopper != NULL && atomic_load(h->stopper)) return 1;
     return h->limit_ns != 0 && now_ns() > h->deadline_ns;
 }
 
 static size_t copy_out(const void *from, size_t len, uint8_t *out, size_t cap) {
     if (from != NULL && len != 0 && cap != 0) memcpy(out, from, len < cap ? len : cap);
     return len;
+}
+
+// Never freed, so that no thread can be left with a dangling one. Returns zero when out of memory.
+uint64_t blood_sqlite_stopper_new(void) {
+    return (uintptr_t)calloc(1, sizeof(atomic_int));
+}
+
+void blood_sqlite_stopper_set(uint64_t stopper, int32_t on) {
+    atomic_store((atomic_int *)(uintptr_t)stopper, on);
 }
 
 // `path` must end with a zero byte. Returns NULL only when out of memory; check errcode.
@@ -35,7 +47,7 @@ struct blood_sqlite *blood_sqlite_open(const uint8_t *path, int32_t flags) {
     sqlite3_open_v2((const char *)path, &h->db, flags | SQLITE_OPEN_FULLMUTEX, NULL);
     if (h->db == NULL) { free(h); return NULL; }
     sqlite3_busy_timeout(h->db, 1000);
-    sqlite3_progress_handler(h->db, 1000, past_deadline, h);
+    sqlite3_progress_handler(h->db, 1000, should_stop, h);
     return h;
 }
 
@@ -52,6 +64,12 @@ size_t blood_sqlite_errmsg(struct blood_sqlite *h, uint8_t *out, size_t cap) {
 }
 
 void blood_sqlite_limit(struct blood_sqlite *h, uint64_t ms) { h->limit_ns = ms * 1000000u; }
+
+void blood_sqlite_use_stopper(struct blood_sqlite *h, uint64_t stopper) {
+    h->stopper = (atomic_int *)(uintptr_t)stopper;
+}
+
+int32_t blood_sqlite_changes(struct blood_sqlite *h) { return sqlite3_changes(h->db); }
 
 // NULL with errcode SQLITE_OK means `sql` held no statement.
 sqlite3_stmt *blood_sqlite_prepare(struct blood_sqlite *h, const uint8_t *sql, size_t len) {
