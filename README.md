@@ -35,6 +35,9 @@ fn print_users(path: str) needs { sqlite.Sys, std.sys.Stdio } fails { sqlite.Err
 - `Stmt.value` reads a whole value. `Stmt.preview` reads only its first bytes, as text.
 - `Db.set_time_limit` stops statements that run too long. A `Stopper` stops them from another
   thread.
+- `Db.load_extension` loads an extension, although the SQLite of macOS cannot do that itself. It can do everything
+  that your program can, so ask the user first. A signed app with the hardened runtime also needs the entitlement
+  `com.apple.security.cs.disable-library-validation`.
 - Databases can be used in `fork`ed tasks.
 - `sqlite.quote_name` makes a table or column name safe to put in SQL.
 

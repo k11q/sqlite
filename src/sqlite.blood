@@ -57,6 +57,17 @@ pub fn Db.set_stopper(db: Db, stopper: Stopper) needs { Sys } { Sys.use_stopper(
 /// Rows changed by the last insert, update or delete, not counting triggers.
 pub fn Db.changes(db: Db) -> i64 needs { Sys } { Sys.changes(db.raw).to_i64() }
 
+/// Loads an extension, a `.dylib` file, for this database. It can do everything that this program can, so only load
+/// files that the user trusts.
+pub fn Db.load_extension(db: Db, path: str) needs { Sys } fails { Error } {
+    let bytes = std.bytes.of_str(path)
+    if bytes.contains(0u8) { fail Error { code: MISUSE, message: "the path contains a zero byte" } }
+    bytes.push(0u8)
+    let why: [u8; 1000] = [0u8; 1000]
+    let len = std.num.min(Sys.load(db.raw, bytes, mut why).to_u64(), 1000)
+    if len > 0 { fail Error { code: 1, message: std.text.from_utf8_lossy(why[0..len]) } }
+}
+
 /// Prepares the first statement in `sql`; anything after it is ignored.
 pub fn Db.prepare(db: Db, sql: str) -> Stmt needs { Sys } fails { Error } {
     let .Some(raw) = Sys.prepare(db.raw, sql) else {

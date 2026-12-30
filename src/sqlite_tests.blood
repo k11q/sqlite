@@ -327,3 +327,41 @@ test "databases work in several threads at once" {
         assert counts == [.Int(10000), .Int(20000), .Int(30000), .Int(40000)]
     }
 }
+
+/// Makes an extension from `testdata/answer.c`, whose start function has this name.
+priv fn build(dir: str, file: str, start: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let run = std.sys.command("/usr/bin/cc")
+    run.args = ["-dynamiclib", "-DSTART=${start}", "-o", "${dir}/${file}", "testdata/answer.c"]
+    let _ = std.sys.Process.run_status(run)?
+    "${dir}/${file}"
+}
+
+test "an extension is loaded for one database, or says why not" {
+    provide { sqlite.Sys, std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("x")?
+        std.sys.Fs.make_dir_all(dir)?
+        for (file, start) in [("any.dylib", "sqlite3_extension_init"), ("libMath-2x.0.dylib", "sqlite3_mathx_init")] {
+            let db = sqlite.Db.open(":memory:", .ReadOnly)?
+            defer db.close()
+            db.load_extension(build(dir, file, start)?)?
+            let stmt = db.prepare("select answer(20)")?
+            defer stmt.finalize()
+            assert stmt.step()? && stmt.value(0) == .Int(42)
+        }
+        let db = sqlite.Db.open(":memory:", .ReadWrite)?
+        defer db.close()
+        assert (try db.run("select answer(1)")) is .Err(_)
+        for (path, why) in [("${dir}/gone.dylib", "gone.dylib"), (build(dir, "other.dylib", "nothing")?, "not an extension")] {
+            let done: Result<(), sqlite.Error> = try db.load_extension(path)
+            assert done is .Err(e) && e.message.contains(why)
+        }
+        std.sys.Fs.write_atomic("${dir}/text.dylib", "no")?
+        assert (try db.load_extension("${dir}/text.dylib")) is .Err(_)
+        // It says itself why it does not start.
+        db.run("create table busy (x)")?
+        let refused: Result<(), sqlite.Error> = try db.load_extension(build(dir, "bad.dylib", "sqlite3_bad_init")?)
+        assert refused is .Err(e) && e.message == "there is a table already"
+    }
+}

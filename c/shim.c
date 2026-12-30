@@ -1,11 +1,14 @@
 // The parts of SQLite's C API that Blood cannot call directly: output pointers, borrowed text,
 // and a progress callback. Every buffer arrives as a pointer and a length.
+#include <ctype.h>
+#include <dlfcn.h>
 #include <sqlite3.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "extension_api.h"
 
 struct blood_sqlite {
     sqlite3 *db;
@@ -74,6 +77,42 @@ void blood_sqlite_use_stopper(struct blood_sqlite *h, uint64_t stopper) {
 }
 
 int32_t blood_sqlite_changes(struct blood_sqlite *h) { return sqlite3_changes(h->db); }
+
+// Loads the extension at `path`, which must end with a zero byte. Returns the length of what went wrong, or zero.
+// It stays loaded until the program ends, because it can have left something behind that is still called.
+size_t blood_sqlite_load(struct blood_sqlite *h, const uint8_t *path, uint8_t *out, size_t cap) {
+    typedef int (*start)(sqlite3 *, char **, const sqlite3_api_routines *);
+    void *lib = dlopen((const char *)path, RTLD_NOW | RTLD_LOCAL);
+    const char *why = lib == NULL ? dlerror() : "It is not an extension of SQLite.";
+    if (lib != NULL) {
+        start init = (start)dlsym(lib, "sqlite3_extension_init");
+        if (init == NULL) {
+            // The name that SQLite makes from the one of the file: its letters up to the first dot, without `lib`.
+            const char *file = strrchr((const char *)path, '/');
+            char name[256] = "sqlite3_";
+            size_t n = strlen(name);
+            file = file == NULL ? (const char *)path : file + 1;
+            if (strncmp(file, "lib", 3) == 0) file += 3;
+            for (; *file != 0 && *file != '.' && n < sizeof name - 6; file++)
+                if (isalpha((unsigned char)*file)) name[n++] = (char)tolower((unsigned char)*file);
+            strcpy(name + n, "_init");
+            init = (start)dlsym(lib, name);
+        }
+        if (init != NULL) {
+            char *said = NULL;
+            int code = init(h->db, &said, &extension_api);
+            size_t len = 0;
+            if (code != SQLITE_OK && code != SQLITE_OK_LOAD_PERMANENTLY) {
+                const char *text = said != NULL && *said != 0 ? said : sqlite3_errstr(code);
+                len = copy_out(text, strlen(text), out, cap);
+            }
+            sqlite3_free(said);
+            return len;
+        }
+        dlclose(lib);
+    }
+    return copy_out(why, strlen(why), out, cap);
+}
 
 // NULL with errcode SQLITE_OK means `sql` held no statement.
 sqlite3_stmt *blood_sqlite_prepare(struct blood_sqlite *h, const uint8_t *sql, size_t len) {
