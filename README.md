@@ -12,7 +12,7 @@ calls C.
 
 ```blood
 deps: [
-    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.3.0" }, allow_ffi: true }
+    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.4.0" }, allow_ffi: true }
 ]
 ```
 
