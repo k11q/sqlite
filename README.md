@@ -1,6 +1,6 @@
 # sqlite
 
-SQLite for [Blood](https://blood-lang.org), using the C library that comes with macOS
+SQLite for [Blood](https://blood-lang.org), using the C library of the system
 (`libsqlite3`), so it reads and writes the same files as every other SQLite program.
 
 Early development: the API will change. Tested on macOS with Blood 0.0.25.
@@ -12,7 +12,7 @@ calls C.
 
 ```blood
 deps: [
-    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.4.0" }, allow_ffi: true }
+    Dep { name: "sqlite", source: .Git { url: "https://github.com/k11q/sqlite.git", tag: "v0.4.1" }, allow_ffi: true }
 ]
 ```
 

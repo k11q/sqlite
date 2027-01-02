@@ -102,7 +102,10 @@ static const sqlite3_api_routines extension_api = {
     .str_append = sqlite3_str_append, .str_appendall = sqlite3_str_appendall,
     .str_appendchar = sqlite3_str_appendchar, .str_reset = sqlite3_str_reset, .str_errcode = sqlite3_str_errcode,
     .str_length = sqlite3_str_length, .str_value = sqlite3_str_value,
-    .create_window_function = sqlite3_create_window_function, .normalized_sql = sqlite3_normalized_sql,
+    .create_window_function = sqlite3_create_window_function,
+#ifdef __APPLE__ // Other builds of SQLite seldom have it.
+    .normalized_sql = sqlite3_normalized_sql,
+#endif
     .stmt_isexplain = sqlite3_stmt_isexplain, .value_frombind = sqlite3_value_frombind,
     .drop_modules = sqlite3_drop_modules, .uri_key = sqlite3_uri_key, .filename_database = sqlite3_filename_database,
     .filename_journal = sqlite3_filename_journal, .filename_wal = sqlite3_filename_wal,

@@ -1,5 +1,8 @@
 // The parts of SQLite's C API that Blood cannot call directly: output pointers, borrowed text,
 // and a progress callback. Every buffer arrives as a pointer and a length.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE // For `clock_gettime` on Linux.
+#endif
 #include <ctype.h>
 #include <dlfcn.h>
 #include <sqlite3.h>

@@ -1,7 +1,7 @@
-/// SQLite for Blood, using the C library that ships with macOS (`libsqlite3`).
+/// SQLite for Blood, using the C library of the system (`libsqlite3`).
 Package {
     name: "sqlite"
-    version: "0.4.0"
+    version: "0.4.1"
     toolchain: "0.0.25"
     src: "src"
     caps: []
